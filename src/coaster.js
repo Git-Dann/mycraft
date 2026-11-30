@@ -59,6 +59,29 @@ function cartGeometry(front) {
   return mergeGeometries(parts);
 }
 
+/** A thin square bar from a to b. */
+function barBetween(a, b, r) {
+  const len = a.distanceTo(b) || 0.001;
+  const g = new THREE.BoxGeometry(r * 2, len, r * 2);
+  g.translate(0, len / 2, 0);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()));
+  g.translate(a.x, a.y, a.z);
+  return g;
+}
+/** Bakes a colour with simple normal-based shading into a geometry's vertex colours. */
+function tint(g, hex) {
+  const c = new THREE.Color(hex);
+  const nrm = g.attributes.normal.array, n = g.attributes.position.count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const s = 0.72 + 0.28 * Math.max(nrm[i * 3 + 1], 0) + 0.1 * Math.abs(nrm[i * 3]);
+    col[i * 3] = c.r * s; col[i * 3 + 1] = c.g * s; col[i * 3 + 2] = c.b * s;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+const stripUV = (g) => { g.deleteAttribute('uv'); return g; };
+
 export class Coaster {
   constructor(scene, audio) {
     this.scene = scene;
@@ -69,6 +92,7 @@ export class Coaster {
     scene.add(this.rings);
     this.ringMat = new THREE.MeshBasicMaterial({ color: 0xe5c579, fog: true });
     this.spineMat = new THREE.MeshBasicMaterial({ color: 0xa9853f, fog: true });
+    this.loopMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.cars = [];
     for (let i = 0; i < CARS; i++) {
@@ -94,27 +118,60 @@ export class Coaster {
   rebuildRings(world) {
     for (const c of this.rings.children) c.geometry.dispose();
     this.rings.clear();
-    for (const [i, axis] of world.meta) {
+    const parts = [];
+    const tube = (pts, r, colour, seg = 5) => {
+      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 2, r, seg, false);
+      return tint(g.toNonIndexed(), colour);
+    };
+    for (const [i, meta] of world.meta) {
       if (world.data[i] !== B.loop) continue;
+      const axis = meta & 1;
       const x = i % W, z = Math.floor(i / W) % D, y = Math.floor(i / (W * D));
       const p0 = { x: x + 0.5, y: y + 0.1, z: z + 0.5 };
       const d = axis === 0 ? { x: 1, z: 0 } : { x: 0, z: 1 };
       const lat = { x: -d.z, z: d.x };
-      const pts = loopPoints(p0, d, lat, 40).map((p) => new THREE.Vector3(p.x, p.y, p.z));
-      const ctr = (j) => new THREE.Vector3(p0.x + d.x * (0.8 * j - 0.4), p0.y + LOOP_R, p0.z + d.z * (0.8 * j - 0.4));
-      for (const side of [-0.3, 0.3]) {
-        const rail = pts.map((p) => p.clone().add(new THREE.Vector3(lat.x * side, 0, lat.z * side)));
-        const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail), 80, 0.04, 5, false);
-        this.rings.add(new THREE.Mesh(g, this.ringMat));
+      const raw = loopPoints(p0, d, lat, 48);
+      const pts = raw.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      const n = pts.length;
+      const centreAt = (j) => new THREE.Vector3(p0.x + d.x * (0.8 * (j / (n - 1)) - 0.4), p0.y + LOOP_R, p0.z + d.z * (0.8 * (j / (n - 1)) - 0.4));
+      const L = new THREE.Vector3(lat.x, 0, lat.z);
+      const inward = pts.map((p, j) => centreAt(j).sub(p).normalize());
+      // twin steel rails
+      for (const side of [-0.3, 0.3]) parts.push(tube(pts.map((p) => p.clone().addScaledVector(L, side)), 0.065, 0xd9dde0, 6));
+      // red box spine underneath, and a lattice of braces tying it to the rails
+      const spine = pts.map((p, j) => p.clone().addScaledVector(inward[j], -0.2));
+      parts.push(tube(spine, 0.1, 0xc94a39, 6));
+      for (let j = 1; j < n - 1; j += 2) {
+        for (const side of [-0.3, 0.3]) {
+          const a = pts[j].clone().addScaledVector(L, side), b2 = spine[j + (side > 0 ? 1 : -1)] || spine[j];
+          parts.push(tint(barBetween(a, b2, 0.025).toNonIndexed(), 0xa93b2d));
+        }
       }
-      const spine = pts.map((p, j) => {
-        const c = ctr(j / (pts.length - 1));
-        return p.clone().add(c.sub(p).normalize().multiplyScalar(-0.14));
-      });
-      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(spine), 80, 0.05, 5, false);
-      this.rings.add(new THREE.Mesh(g, this.spineMat));
+      // sleepers across the rails
+      for (let j = 0; j < n; j++) {
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), inward[j]);
+        const g = new THREE.BoxGeometry(0.06, 0.05, 0.78);
+        if (axis === 1) g.rotateY(Math.PI / 2);
+        g.applyQuaternion(q);
+        g.translate(pts[j].x - inward[j].x * 0.06, pts[j].y - inward[j].y * 0.06, pts[j].z - inward[j].z * 0.06);
+        parts.push(tint(g.toNonIndexed(), 0x8a6a4f));
+      }
+      // two support towers either side, from the ground up to the middle of the loop
+      const ground = world.surface(x, z);
+      for (const side of [-0.85, 0.85]) {
+        const base = new THREE.Vector3(p0.x + lat.x * side, ground, p0.z + lat.z * side);
+        const top = new THREE.Vector3(base.x, p0.y + LOOP_R, base.z);
+        parts.push(tint(barBetween(base, top, 0.08).toNonIndexed(), 0x7c8589));
+        const hub = centreAt((n - 1) / 2).addScaledVector(L, side * 0.55);
+        parts.push(tint(barBetween(top, hub, 0.05).toNonIndexed(), 0x7c8589));
+      }
+    }
+    if (parts.length) {
+      const mesh = new THREE.Mesh(mergeGeometries(parts.map(stripUV)), this.loopMat);
+      this.rings.add(mesh);
     }
   }
+
 
   /** Builds an ordered list of track cells from the start cell. */
   walk(world, sx, sy, sz) {

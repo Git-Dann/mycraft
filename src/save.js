@@ -26,7 +26,7 @@ function unpackEdits(str) {
 export function saveGame(state) {
   try {
     const payload = {
-      v: 1,
+      v: 2,
       seed: state.seed,
       dim: state.dim,
       player: state.player,
@@ -47,7 +47,7 @@ export function loadGame() {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const d = JSON.parse(raw);
-    if (d.v !== 1) return null;
+    if (d.v !== 1 && d.v !== 2) return null;
     d.edits = Object.fromEntries(Object.entries(d.worlds || {}).map(([k, s]) => [k, unpackEdits(s)]));
     return d;
   } catch {

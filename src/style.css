@@ -363,3 +363,12 @@ body:not(.touch) #hotbar .slot { cursor: pointer; }
 .inv-tab { flex-shrink: 0; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--sunk); font-size: 13.5px; font-weight: 800; color: var(--ink-soft); transition: background 140ms, color 140ms; }
 .inv-tab.on { background: var(--terracotta); color: #fffaf3; }
 @media (max-height: 460px) and (orientation: landscape) { .inv-tab { min-height: 32px; font-size: 12.5px; } }
+
+/* Zoom Hills HUD: rings and Star Gems, just under the top bar */
+#hills-hud { position: absolute; top: calc(var(--safe-top) + 64px); left: calc(var(--safe-left) + 12px); display: none; gap: 8px; align-items: center; }
+body.in-hills #hills-hud { display: flex; }
+#hills-hud > span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: var(--e1); font-weight: 800; font-size: 15px; }
+.hh-ring i { width: 16px; height: 16px; border-radius: 50%; border: 4px solid #ffc93c; box-shadow: inset 0 0 0 1px #fff3b0; }
+#gem-dots { display: inline-flex; gap: 3px; }
+#gem-dots i { width: 10px; height: 10px; transform: rotate(45deg); border: 2px solid; border-radius: 2px; }
+body.riding #hills-hud { display: none; }

@@ -7,6 +7,7 @@ import { W, D, H } from './world.js';
 export const PALETTES = {
   overworld: { top: 0x8fbcd4, horizon: 0xe4ecea, fog: 0xdfe8e6, cloud: 0xffffff },
   bunny: { top: 0xf2a7c9, horizon: 0xffe6f0, fog: 0xffe3ee, cloud: 0xfff7fb },
+  hills: { top: 0x3f97e0, horizon: 0xd6efff, fog: 0xcfe9ff, cloud: 0xffffff },
 };
 
 export class Sky {
