@@ -42,6 +42,11 @@ export const BLOCKS = [
   { id: 32, key: 'warp', name: 'Warp Pad', top: '#8f6ad8', side: '#7a58c2', bottom: '#5e4499', tile: T.GLOW, solid: true },
   { id: 33, key: 'honey', name: 'Honey', top: '#f0b23a', side: '#e5a42e', bottom: '#cf8f22', tile: T.SMOOTH, solid: true },
   { id: 34, key: 'jukebox', name: 'Jukebox', top: '#6c4a32', side: '#7a5438', bottom: '#5a3c28', tile: T.PLANKS, solid: true },
+  { id: 35, key: 'sticky', name: 'Sticky Piston', top: '#8fcf6a', side: '#8e979b', bottom: '#7c8589', tile: T.PLANKS, solid: true },
+  { id: 36, key: 'stairs', name: 'Wood Stairs', shape: 'stairs', top: '#c99a66', side: '#c08f5c', bottom: '#b38452', tile: T.PLANKS, solid: true },
+  { id: 37, key: 'stonestairs', name: 'Stone Stairs', shape: 'stairs', top: '#9c9e98', side: '#8f918b', bottom: '#83857f', tile: T.SPECKLE, solid: true },
+  { id: 38, key: 'hillsoil', name: 'Hill Soil', top: '#c98a4a', side: '#b9783c', bottom: '#a86a32', tile: T.GRAIN, solid: true },
+  { id: 39, key: 'gem', name: 'Star Gem', top: '#ffffff', side: '#f0f0f0', bottom: '#e0e0e0', tile: T.GLOW, solid: true, hidden: true, glow: true },
 ];
 
 // Array position must equal the block id
@@ -92,6 +97,10 @@ export const ITEMS = [
   { key: 'note', block: 'note' },
   { key: 'firework', block: 'firework' },
   { key: 'tnt', block: 'tnt' },
+  { key: 'sticky', block: 'sticky' },
+  { key: 'stairs', block: 'stairs' },
+  { key: 'stonestairs', block: 'stonestairs' },
+  { key: 'hillsoil', block: 'hillsoil' },
   { key: 'seed', block: 'seed' },
   { key: 'booster', block: 'booster' },
   { key: 'warp', block: 'warp' },
@@ -125,6 +134,9 @@ export const POWERS = {
   loop: ['Loop the loop', 'Put it in a straight track for a loop the loop'],
   cart: ['Ride', 'Tap a piece of track to ride it'],
   key: ['Activates portals', 'The portal activator: use it inside a Carrot frame to open a portal'],
+  sticky: ['Tap: number', 'Pushes and pulls blocks back. Tap to number it 1-4: numbered pistons fire in order'],
+  stairs: ['Walk up', 'Walk straight up, no jumping. Faces the way you look'],
+  stonestairs: ['Walk up', 'Walk straight up, no jumping. Faces the way you look'],
   tnt: ['Tap to light', 'Tap it to light the fuse. Kaboom! Undo puts everything back'],
   seed: ['Grows a tree', 'Plant it and watch a tree grow'],
   booster: ['Speeds up', 'Put it in your track to speed the coaster up'],
@@ -132,3 +144,9 @@ export const POWERS = {
   honey: ['Sticky', 'Sticky! You walk slowly and jump low'],
   jukebox: ['Tap: new song', 'Tap it to change the music'],
 };
+
+// Warp pad pairs and Star Gems are colour-coded by their meta value
+export const WARP_COLOURS = ['#f08a3c', '#4f8fe0', '#5fbf5a', '#f07ab0', '#9a6ad8', '#f2cf3a', '#e0503f', '#eeeeee'];
+export const WARP_NAMES = ['Orange', 'Blue', 'Green', 'Pink', 'Purple', 'Yellow', 'Red', 'White'];
+export const GEM_COLOURS = ['#3fd07a', '#4f8fe0', '#f2cf3a', '#e0503f', '#a86ae0', '#f07ab0', '#e8f4ff'];
+export const isPiston = (id) => id === BY_KEY.piston || id === BY_KEY.sticky;

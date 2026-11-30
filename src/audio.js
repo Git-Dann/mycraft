@@ -303,8 +303,8 @@ export class Audio {
   }
 
   newSong() {
-    const bunny = this.mood === 'bunny';
-    const bpm = bunny ? rand(84, 90) : rand(72, 80);
+    const bunny = this.mood === 'bunny', hills = this.mood === 'hills';
+    const bpm = hills ? rand(96, 104) : bunny ? rand(84, 90) : rand(72, 80);
     const prevKey = this.song ? this.song.key : -1;
     let key = Math.floor(Math.random() * 12);
     if (key === prevKey) key = (key + 5) % 12;
@@ -326,7 +326,7 @@ export class Audio {
       bassline: pick(BASSLINES),
       hat16: Math.random() < 0.4,
       melodyNote: 2,
-      bright: bunny,
+      bright: bunny || hills,
     };
     this.step = 0;
     if (this.ctx) this.nextStep = Math.max(this.nextStep, this.ctx.currentTime + 0.1);
@@ -521,6 +521,14 @@ export class Audio {
     this.tone(this.sfx, { at: t, freq: 90, glide: 32, glideTime: 0.6, gain: 0.45 * size, attack: 0.005, decay: 0.9 });
     this.tone(this.sfx, { at: t, freq: 160, glide: 60, glideTime: 0.25, gain: 0.18 * size, attack: 0.003, decay: 0.3, type: 'triangle' });
     for (let i = 0; i < 12; i++) this.noise(this.sfx, { at: t + 0.35 + Math.random() * 1.1, buffer: this.pink, gain: 0.05, attack: 0.002, decay: 0.05, freq: 600 + Math.random() * 1200, q: 2 });
+  }
+
+  /** Ring collected: a bright two-note chime. */
+  ring() {
+    if (!this.ok()) return;
+    const t = this.now;
+    this.tone(this.sfx, { at: t, freq: midiHz(88), gain: 0.06, attack: 0.002, decay: 0.12, type: 'triangle' });
+    this.tone(this.sfx, { at: t + 0.06, freq: midiHz(93), gain: 0.06, attack: 0.002, decay: 0.3, type: 'triangle' });
   }
 
   /** Warp pad: a quick rising shimmer. */

@@ -1,10 +1,14 @@
 // Chunk mesher: culled faces with baked ambient occlusion, face shading and per-block tint jitter.
 // Writes into reusable typed scratch buffers, then copies out exactly-sized arrays for the GPU.
 import * as THREE from 'three';
-import { BLOCKS, BY_KEY, CUBE } from './blocks.js';
+import { BLOCKS, BY_KEY, CUBE, WARP_COLOURS, GEM_COLOURS } from './blocks.js';
 import { COLORS, tileUV, BLOCK_TILES, WHITE_TILE, PLANKS_TILE } from './textures.js';
 
 const WHITE = [255, 255, 255];
+const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const WARP_RGB = WARP_COLOURS.map(rgb);
+const GEM_RGB = GEM_COLOURS.map(rgb);
+const PORTAL_RGB = [[255, 143, 208], [90, 170, 255]]; // Bunny Meadow pink, Zoom Hills blue
 import { CHUNK, H, HDIRS, hash3 } from './world.js';
 
 const B = BY_KEY;
@@ -90,6 +94,7 @@ export function meshChunk(world, cx, cz) {
         else if (def.shape === 'rail' || def.shape === 'loop') rail(world, x, y, z, id);
         else if (def.shape === 'wire') wire(world, x, y, z, world.powered[i]);
         else if (def.shape === 'head') head(world, x, y, z, world.getMeta(x, y, z));
+        else if (def.shape === 'stairs') stairs(x, y, z, id, world.getMeta(x, y, z));
         else if (def.shape === 'portal') portal(world, x, y, z, world.getMeta(x, y, z));
       }
     }
@@ -107,7 +112,11 @@ function cube(world, x, y, z, id, powered) {
   const glow = lampOn || (id === B.generator && !genOff) || !!def.glow || id === B.butter || id === B.sky || id === B.warp;
   const out = glow ? glowBuf : opaque;
   const set = genOff ? tiles.off : lampOn ? tiles.on : tiles;
-  const facing = id === B.piston ? world.getMeta(x, y, z) : -1;
+  const pm = id === B.piston || id === B.sticky ? world.getMeta(x, y, z) : -1;
+  const facing = pm >= 0 ? pm & 7 : -1;
+  const backTile = id === B.sticky ? tiles.backs[(pm >> 3) & 7] || tiles.bottom : tiles.bottom;
+  const sideTile = id === B.sticky ? tiles.sides[(pm >> 3) & 7] || tiles.side : tiles.side;
+  const tint = id === B.warp ? WARP_RGB[world.getMeta(x, y, z)] || WARP_RGB[0] : id === B.gem ? GEM_RGB[world.getMeta(x, y, z)] || GEM_RGB[0] : WHITE;
   for (let f = 0; f < 6; f++) {
     const F = FACES[f];
     const nx = x + F.n[0], ny = y + F.n[1], nz = z + F.n[2];
@@ -115,7 +124,7 @@ function cube(world, x, y, z, id, powered) {
     let tile = F.kind === 'top' ? set.top : F.kind === 'bottom' ? set.bottom : set.side;
     if (facing >= 0) {
       // the pushing plate faces the way the piston was placed; the opposite face shows its back
-      tile = f === facing ? tiles.top : (f ^ 1) === facing ? tiles.bottom : tiles.side;
+      tile = f === facing ? tiles.top : (f ^ 1) === facing ? backTile : sideTile;
     }
     const ao = [0, 0, 0, 0];
     for (let k = 0; k < 4; k++) {
@@ -128,7 +137,7 @@ function cube(world, x, y, z, id, powered) {
     }
     const shadeBase = glow ? 1 : F.shade * jitter;
     const flip = ao[0] + ao[2] < ao[1] + ao[3];
-    emitFace(out, x, y, z, F, WHITE, tile, ao, shadeBase, 0, 1, flip, glow);
+    emitFace(out, x, y, z, F, tint, tile, ao, shadeBase, 0, 1, flip, glow);
   }
 }
 
@@ -304,7 +313,19 @@ function wire(world, x, y, z, powered) {
   }
 }
 
+// Stairs: a bottom slab plus a back half that steps up in the direction they face (DIRS index)
+const STAIR_UP = { 0: [0.5, 0, 1, 1], 1: [0, 0, 0.5, 1], 4: [0, 0.5, 1, 1], 5: [0, 0, 1, 0.5] };
+function stairs(x, y, z, id, facing) {
+  const tile = BLOCK_TILES[id].side;
+  const j = 0.97 + hash3(x, y, z) * 0.05;
+  const c = [255 * j, 255 * j, 255 * j];
+  box(opaque, x, y, z, x + 1, y + 0.5, z + 1, c, tile, 1);
+  const [a0, b0, a1, b1] = STAIR_UP[facing] || STAIR_UP[0];
+  box(opaque, x + a0, y + 0.5, z + b0, x + a1, y + 1, z + b1, c, tile, 1);
+}
+
 function head(world, x, y, z, facing) {
+  facing &= 7;
   const c = COLORS[B.head].top;
   const s = 0.18;
   // plate at the far end plus a rod back to the piston
@@ -319,8 +340,9 @@ function head(world, x, y, z, facing) {
   for (const b of boxes) box(opaque, b[0], b[1], b[2], b[3], b[4], b[5], WHITE, PLANKS_TILE);
 }
 
-function portal(world, x, y, z, axis) {
-  const c = COLORS[B.portal].top;
+function portal(world, x, y, z, meta) {
+  const axis = meta & 1;
+  const c = PORTAL_RGB[(meta >> 1) & 1];
   const t = 0.12;
   if (axis === 0) box(trans, x, y, z + 0.5 - t, x + 1, y + 1, z + 0.5 + t, c, WHITE_TILE, 1);
   else box(trans, x + 0.5 - t, y, z, x + 0.5 + t, y + 1, z + 1, c, WHITE_TILE, 1);

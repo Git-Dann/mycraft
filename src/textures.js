@@ -333,15 +333,15 @@ tile('warp_top', (g) => {
   for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
     const dx = x - 7.5, dy = y - 7.5, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
     const swirl = Math.sin(a * 2 + d * 0.9);
-    g.set(x, y, d > 7 ? '#4a3780' : swirl > 0.35 ? '#c9b3ff' : swirl > -0.2 ? '#8f6ad8' : '#6a4fb0');
+    g.set(x, y, d > 7 ? '#7a7a7a' : swirl > 0.35 ? '#ffffff' : swirl > -0.2 ? '#d0d0d0' : '#a8a8a8');
   }
-  g.set(7, 7, '#ffffff'); g.set(8, 8, '#ffffff'); g.set(7, 8, '#efe4ff'); g.set(8, 7, '#efe4ff');
+  g.set(7, 7, '#ffffff'); g.set(8, 8, '#ffffff');
 });
 tile('warp_side', (g) => {
-  g.noise(['#7a58c2', '#7252b8', '#8360cc']);
-  g.dots(['#efe4ff', '#c9b3ff'], 0.06);
-  g.rect(0, 0, 16, 2, '#4a3780');
-  g.rect(0, 14, 16, 2, '#4a3780');
+  g.noise(['#c8c8c8', '#bebebe', '#d2d2d2']);
+  g.dots(['#ffffff'], 0.08);
+  g.rect(0, 0, 16, 2, '#7a7a7a');
+  g.rect(0, 14, 16, 2, '#7a7a7a');
 });
 tile('honey', (g) => {
   g.noise(['#f0b23a', '#eaa830', '#f5bd4a']);
@@ -366,6 +366,68 @@ tile('jukebox_top', (g) => {
     if (d < 6) g.set(x, y, d < 1.6 ? '#e05a7a' : Math.floor(d * 2) % 2 ? '#2a2a2a' : '#3a3a3a');
   }
   g.set(5, 5, '#6a6a6a'); g.set(6, 4, '#6a6a6a');
+});
+
+tile('sticky_face', (g) => {
+  g.noise(['#c4ae88', '#b9a27e']);
+  g.frame('#7c8589');
+  for (let y = 2; y < 14; y++) for (let x = 2; x < 14; x++) g.set(x, y, g.pick(['#7cc06a', '#86c873', '#6fb35e', '#93d47e']));
+  g.dots(['#c8f0b0'], 0.04);
+  g.rect(4, 4, 2, 2, '#e0ffd0');
+});
+const DIGITS = { 1: ['.#.', '##.', '.#.', '.#.', '###'], 2: ['##.', '..#', '.#.', '#..', '###'], 3: ['##.', '..#', '.#.', '..#', '##.'], 4: ['#.#', '#.#', '###', '..#', '..#'] };
+for (const n of [0, 1, 2, 3, 4]) {
+  tile(`sticky_back_${n}`, (g) => {
+    g.noise(['#9a9c96', '#8f918b', '#a3a59f']);
+    g.rect(5, 5, 6, 6, '#4e504c');
+    g.rect(6, 6, 4, 4, '#3a3c39');
+    g.rect(0, 15, 16, 1, '#7cc06a');
+    if (!n) return;
+    // number badge in the top-right corner
+    g.rect(10, 0, 6, 7, '#fffaf3');
+    g.rect(10, 0, 1, 7, '#c77d62'); g.rect(10, 6, 6, 1, '#c77d62');
+    DIGITS[n].forEach((row, ry) => [...row].forEach((c, rx) => { if (c === '#') g.set(12 + rx, 1 + ry, '#c77d62'); }));
+  });
+}
+// sides of a numbered sticky piston also carry the number badge, so it shows whichever way it faces
+for (const n of [1, 2, 3, 4]) {
+  tile(`sticky_side_${n}`, (g) => {
+    g.noise(['#9a9c96', '#8f918b', '#a3a59f'], 0, 4, 16, 16);
+    g.rect(0, 0, 16, 4, '#7cc06a');
+    g.rect(0, 4, 16, 1, '#5d6266');
+    g.rect(7, 7, 2, 6, '#6d6f6a');
+    g.rect(10, 5, 6, 7, '#fffaf3');
+    g.rect(10, 5, 1, 7, '#c77d62'); g.rect(10, 11, 6, 1, '#c77d62');
+    DIGITS[n].forEach((row, ry) => [...row].forEach((c, rx) => { if (c === '#') g.set(12 + rx, 6 + ry, '#c77d62'); }));
+  });
+}
+tile('hillsoil', (g) => {
+  for (let y = 0; y < TILE; y++) {
+    const band = Math.floor(y / 4) % 2 ? ['#b9783c', '#b07036', '#c08042'] : ['#d6974f', '#cf8f48', '#de9f58'];
+    for (let x = 0; x < TILE; x++) g.set(x, y, g.pick(band));
+  }
+  g.dots(['#8f5a2a'], 0.04);
+});
+tile('hillgrass_side', (g) => {
+  for (let y = 0; y < TILE; y++) {
+    const band = Math.floor(y / 4) % 2 ? ['#b9783c', '#b07036'] : ['#d6974f', '#cf8f48'];
+    for (let x = 0; x < TILE; x++) g.set(x, y, g.pick(band));
+  }
+  for (let x = 0; x < TILE; x++) {
+    const d = 3 + (x % 3 === 0 ? 2 : x % 2);
+    for (let y = 0; y < d; y++) g.set(x, y, g.pick(['#5fc24a', '#6fd05a', '#57b843']));
+    g.set(x, d, '#3f9a33');
+  }
+});
+tile('gem', (g) => {
+  // faceted crystal in greys: tinted per gem colour
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    const dx = x - 7.5, dy = y - 7.5, d = Math.abs(dx) + Math.abs(dy);
+    const facet = (dx > 0) * 1 + (dy > 0) * 2;
+    g.set(x, y, d > 8 ? '#8a8a8a' : ['#ffffff', '#d8d8d8', '#bcbcbc', '#e8e8e8'][facet]);
+  }
+  for (const [x, y] of [[5, 4], [6, 4], [5, 5], [11, 10]]) g.set(x, y, '#ffffff');
+  g.frame('#7a7a7a');
 });
 
 const tileCanvases = {};
@@ -435,6 +497,8 @@ const BT = {
   note: T3('note_top', 'note_side', 'note_top'), firework: T3('firework_top', 'firework_side', 'firework_side'),
   tnt: T3('tnt_top', 'tnt_side', 'tnt_bottom'), seed: T3('pot_top', 'pot_side', 'pot_side'), booster: T3('white'),
   warp: T3('warp_top', 'warp_side', 'warp_side'), honey: T3('honey'), jukebox: T3('jukebox_top', 'jukebox_side', 'jukebox_side'),
+  sticky: { ...T3('sticky_face', 'piston_side', 'sticky_back_0'), backs: [0, 1, 2, 3, 4].map((n) => TILES[`sticky_back_${n}`]), sides: [TILES.piston_side, 1, 2, 3, 4].map((n, k) => (k ? TILES[`sticky_side_${n}`] : n)) },
+  stairs: T3('planks'), stonestairs: T3('stone'), hillsoil: T3('hillsoil'), gem: T3('gem'),
 };
 for (const b of BLOCKS) if (b) BLOCK_TILES[b.id] = BT[b.key] || T3('white');
 export const WHITE_TILE = TILES.white;
@@ -489,6 +553,18 @@ export function itemIcon(item) {
     for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(14 + i * 4, 52 - i * 12); g.lineTo(46 + i * 4, 52 - i * 12); g.stroke(); }
     g.strokeStyle = '#6f7a80'; g.lineWidth = 4;
     g.beginPath(); g.moveTo(20, 56); g.lineTo(30, 10); g.moveTo(42, 56); g.lineTo(52, 10); g.stroke();
+  } else if (item.key === 'stairs' || item.key === 'stonestairs') {
+    // side view of a step, filled with the block's own pixel art
+    const img = tileCanvases[item.key === 'stairs' ? 'planks' : 'stone'];
+    const pat = g.createPattern(img, 'repeat');
+    g.imageSmoothingEnabled = false;
+    g.save();
+    g.translate(8, 8); g.scale(3, 3);
+    g.fillStyle = pat;
+    g.beginPath(); g.moveTo(0, 16); g.lineTo(0, 8); g.lineTo(8, 8); g.lineTo(8, 0); g.lineTo(16, 0); g.lineTo(16, 16); g.closePath(); g.fill();
+    g.restore();
+    g.strokeStyle = 'rgba(42,30,22,0.45)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(8, 56); g.lineTo(8, 32); g.lineTo(32, 32); g.lineTo(32, 8); g.lineTo(56, 8); g.lineTo(56, 56); g.closePath(); g.stroke();
   } else if (item.key === 'booster') {
     g.strokeStyle = '#8a6a4f'; g.lineWidth = 5;
     for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(14 + i * 4, 52 - i * 12); g.lineTo(46 + i * 4, 52 - i * 12); g.stroke(); }
@@ -535,6 +611,14 @@ export function itemIcon(item) {
     g.strokeStyle = 'rgba(42,30,22,0.35)';
     g.lineWidth = 1;
     g.beginPath(); [T, L, R].forEach((p) => { p.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); }); g.stroke();
+    if (b.key === 'warp') {
+      // pads are colour-coded; the icon shows the first colour
+      const copy = document.createElement('canvas'); copy.width = copy.height = s;
+      copy.getContext('2d').drawImage(c, 0, 0);
+      g.globalCompositeOperation = 'multiply'; g.fillStyle = '#9a6ad8'; g.fillRect(0, 0, s, s);
+      g.globalCompositeOperation = 'destination-in'; g.drawImage(copy, 0, 0);
+      g.globalCompositeOperation = 'source-over';
+    }
   }
   const url = c.toDataURL();
   iconCache.set(item.key, url);

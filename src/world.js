@@ -1,13 +1,16 @@
 // Voxel world storage, deterministic terrain generation, edit tracking and circuit power.
 import { AIR, BY_KEY, SOLID, isRail } from './blocks.js';
 
-export const W = 128; // x
-export const D = 128; // z
+export const W = 192; // x
+export const D = 192; // z
 export const H = 56; // y
 export const CHUNK = 16;
 export const CX = W / CHUNK;
 export const CZ = D / CHUNK;
-export const SPAWN = { x: 64, z: 64 };
+export const SPAWN = { x: 96, z: 96 };
+// Older saves used a 128x128 world centred on 64,64. Terrain is generated in coordinates relative to the
+// old origin so the middle of the map is identical, and old saves move across by OFF.
+export const OFF = SPAWN.x - 64;
 
 const B = BY_KEY;
 
@@ -107,7 +110,7 @@ export class World {
     this.generated = false;
     this.data.fill(0);
     this.meta.clear();
-    if (this.dim === 'bunny') genBunny(this); else genOverworld(this);
+    if (this.dim === 'bunny') genBunny(this); else if (this.dim === 'hills') genHills(this); else genOverworld(this);
     this.generated = true;
     this.recomputePower();
     this.markAllDirty();
@@ -141,7 +144,7 @@ export class World {
         const ni = this.idx(nx, ny, nz);
         if (next[ni]) continue;
         const t = this.data[ni];
-        if (t === B.wire) { next[ni] = 1; queue.push(ni); } else if (t === B.piston || t === B.lamp || t === B.note || t === B.firework || t === B.tnt) next[ni] = 1;
+        if (t === B.wire) { next[ni] = 1; queue.push(ni); } else if (t === B.piston || t === B.sticky || t === B.lamp || t === B.note || t === B.firework || t === B.tnt) next[ni] = 1;
       }
     }
     const changed = [];
@@ -150,7 +153,7 @@ export class World {
         const t = this.data[i];
         const x = i % W, z = Math.floor(i / W) % D;
         this.markDirty(x, z);
-        if (t === B.piston) changed.push(i);
+        if (t === B.piston || t === B.sticky) changed.push(i);
         if (t === B.note || t === B.firework || t === B.lamp || t === B.tnt) (this.signals ||= []).push([i, t, next[i]]);
       }
     }
@@ -204,7 +207,7 @@ export function plantTree(w, x, y, z, leaf, height) {
   for (let dy = -2; dy <= 1; dy++) {
     const r = dy <= -1 ? 2 : 1;
     for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
-      if (Math.abs(dx) === r && Math.abs(dz) === r && hash3(x + dx, top + dy, z + dz) < 0.6) continue;
+      if (Math.abs(dx) === r && Math.abs(dz) === r && hash3(x + dx - OFF, top + dy, z + dz - OFF) < 0.6) continue;
       if (w.get(x + dx, top + dy, z + dz) === AIR) w.set(x + dx, top + dy, z + dz, leaf);
     }
   }
@@ -214,8 +217,8 @@ function genOverworld(w) {
   const s = w.seed;
   const heights = new Int16Array(W * D);
   for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
-    const n = fbm(x * 0.028, z * 0.028, s);
-    const m = fbm(x * 0.008 + 50, z * 0.008 + 50, s + 9);
+    const n = fbm((x - OFF) * 0.028, (z - OFF) * 0.028, s);
+    const m = fbm((x - OFF) * 0.008 + 50, (z - OFF) * 0.008 + 50, s + 9);
     let h = 14 + (n - 0.5) * 22 + (m - 0.45) * 20;
     const dist = Math.hypot(x - SPAWN.x, z - SPAWN.z);
     const blend = Math.min(1, Math.max(0, (dist - 15) / 10));
@@ -236,8 +239,8 @@ function genOverworld(w) {
     const h = heights[z * W + x];
     if (w.get(x, h - 1, z) !== B.grass) continue;
     if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 17) continue;
-    const r = hash2(x, z, s + 77);
-    if (r < 0.014) plantTree(w, x, h, z, hash2(x, z, s + 3) < 0.18 ? B.pinkleaf : B.leaves, 4 + Math.floor(r * 140) % 2);
+    const r = hash2(x - OFF, z - OFF, s + 77);
+    if (r < 0.014) plantTree(w, x, h, z, hash2(x - OFF, z - OFF, s + 3) < 0.18 ? B.pinkleaf : B.leaves, 4 + Math.floor(r * 140) % 2);
   }
   // A few trees framing the meadow
   for (const [dx, dz] of [[-12, -10], [-13, 6], [9, 13], [-5, 14]]) plantTree(w, SPAWN.x + dx, 16, SPAWN.z + dz, dx === 9 ? B.pinkleaf : B.leaves, 5);
@@ -246,6 +249,8 @@ function genOverworld(w) {
   hideGolden(w, heights, 40, 56);
   // Starter portal frame (unlit) so the Portal Key has an obvious use
   buildFrame(w, SPAWN.x - 6, 16, SPAWN.z - 8, 0, false);
+  // A Grass frame too: the Portal Key turns it into the way to Zoom Hills
+  buildFrame(w, SPAWN.x - 13, 16, SPAWN.z - 8, 0, false, B.grass);
   // Starter coaster so the Cart works straight away
   buildStarterCoaster(w, SPAWN.x + 2, 16, SPAWN.z - 4);
 }
@@ -254,7 +259,7 @@ function genBunny(w) {
   const s = w.seed + 1000;
   const heights = new Int16Array(W * D);
   for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
-    const n = fbm(x * 0.035, z * 0.035, s);
+    const n = fbm((x - OFF) * 0.035, (z - OFF) * 0.035, s);
     let h = 15 + (n - 0.5) * 12;
     const dist = Math.hypot(x - SPAWN.x, z - SPAWN.z);
     const blend = Math.min(1, Math.max(0, (dist - 10) / 8));
@@ -268,39 +273,41 @@ function genBunny(w) {
   // Giant carrots and blossom trees
   for (let z = 4; z < D - 4; z++) for (let x = 4; x < W - 4; x++) {
     if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 9) continue;
-    const r = hash2(x, z, s + 5);
+    const r = hash2(x - OFF, z - OFF, s + 5);
     const h = heights[z * W + x];
     if (r < 0.006) {
-      const tall = 4 + Math.floor(hash2(x, z, s + 6) * 4);
+      const tall = 4 + Math.floor(hash2(x - OFF, z - OFF, s + 6) * 4);
       for (let y = 0; y < tall; y++) {
         w.set(x, h + y, z, B.carrot);
         if (y < tall - 2) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) w.set(x + dx, h + y, z + dz, B.carrot);
       }
       for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
         w.set(x + dx, h + tall, z + dz, B.leaves);
-        if (dx === 0 || hash2(x + dx, z + dz, s) < 0.5) w.set(x + dx, h + tall + 1, z + dz, B.leaves);
+        if (dx === 0 || hash2(x + dx - OFF, z + dz - OFF, s) < 0.5) w.set(x + dx, h + tall + 1, z + dz, B.leaves);
       }
       w.set(x, h + tall + 2, z, B.leaves);
     } else if (r < 0.011) plantTree(w, x, h, z, B.pinkleaf, 4);
-    else if (r < 0.013) w.set(x, h, z, hash2(x, z, 1) < 0.5 ? B.butter : B.mint);
+    else if (r < 0.013) w.set(x, h, z, hash2(x - OFF, z - OFF, 1) < 0.5 ? B.butter : B.mint);
   }
   // Floating clouds
-  for (let i = 0; i < 22; i++) {
-    const cx = 8 + Math.floor(hash2(i, 1, s) * (W - 16));
-    const cz = 8 + Math.floor(hash2(i, 2, s) * (D - 16));
+  for (let i = 0; i < 40; i++) {
+    // the first 22 sit where they always have; the rest fill the bigger map
+    const span = i < 22 ? 112 : W - 16, base = i < 22 ? OFF + 8 : 8;
+    const cx = base + Math.floor(hash2(i, 1, s) * span);
+    const cz = base + Math.floor(hash2(i, 2, s) * span);
     const cy = 32 + Math.floor(hash2(i, 3, s) * 10);
     const rx = 3 + Math.floor(hash2(i, 4, s) * 4), rz = 2 + Math.floor(hash2(i, 5, s) * 3);
     for (let dx = -rx; dx <= rx; dx++) for (let dz = -rz; dz <= rz; dz++) {
       if ((dx * dx) / (rx * rx) + (dz * dz) / (rz * rz) > 1) continue;
       w.set(cx + dx, cy, cz + dz, B.cloud);
-      if (hash3(cx + dx, cy, cz + dz) < 0.4) w.set(cx + dx, cy + 1, cz + dz, B.cloud);
+      if (hash3(cx + dx - OFF, cy, cz + dz - OFF) < 0.4) w.set(cx + dx, cy + 1, cz + dz, B.cloud);
     }
   }
   // Golden carrot on top of a cloud: bounce or fly up to find it
   {
     let best = null;
     for (let i = 0; i < 22 && !best; i++) {
-      const cx = 8 + Math.floor(hash2(i, 1, s) * (W - 16)), cz = 8 + Math.floor(hash2(i, 2, s) * (D - 16));
+      const cx = OFF + 8 + Math.floor(hash2(i, 1, s) * 112), cz = OFF + 8 + Math.floor(hash2(i, 2, s) * 112);
       const d = Math.hypot(cx - SPAWN.x, cz - SPAWN.z);
       if (d > 30 && d < 56 && w.get(cx, 32 + Math.floor(hash2(i, 3, s) * 10), cz) === B.cloud) best = [cx, 32 + Math.floor(hash2(i, 3, s) * 10), cz];
     }
@@ -334,6 +341,103 @@ function hideGolden(w, heights, minD, maxD) {
   placeGolden(w, heights, minD, maxD);
 }
 
+// --- Zoom Hills: bright terraced hills, striped soil, palm trees, giant loops, rings and Star Gems ---
+function palm(w, x, y, z) {
+  const hgt = 6 + Math.floor(hash3(x, y, z) * 3);
+  for (let i = 0; i < hgt; i++) w.set(x, y + i, z, B.log);
+  const t = y + hgt;
+  w.set(x, t, z, B.leaves);
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (let k = 1; k <= 3; k++) w.set(x + dx * k, t - (k === 3 ? 1 : 0), z + dz * k, B.leaves);
+  }
+  for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) w.set(x + dx, t, z + dz, B.leaves);
+}
+
+/** A vertical ring of grass and soil, like a giant loop-the-loop in the landscape. */
+function bigLoop(w, cx, base, cz, axis, r = 7) {
+  for (let a = 0; a < 360; a += 2) {
+    const t = (a * Math.PI) / 180;
+    const u = Math.round(Math.sin(t) * r), v = Math.round(r - Math.cos(t) * r);
+    for (let k = -1; k <= 1; k++) {
+      const x = axis === 0 ? cx + u : cx + k, z = axis === 0 ? cz + k : cz + u;
+      w.set(x, base + v, z, v < 2 || Math.cos(t) < 0.3 ? B.grass : B.hillsoil);
+    }
+  }
+}
+
+function genHills(w) {
+  const s = w.seed + 2000;
+  const heights = new Int16Array(W * D);
+  for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+    const n = fbm(x * 0.03, z * 0.03, s), m = fbm(x * 0.012 + 9, z * 0.012 + 9, s + 4);
+    let h = 16 + (n - 0.5) * 18 + (m - 0.5) * 16;
+    h = Math.round(h / 2) * 2; // terraced steps
+    const dist = Math.hypot(x - SPAWN.x, z - SPAWN.z);
+    const blend = Math.min(1, Math.max(0, (dist - 10) / 8));
+    heights[z * W + x] = Math.max(6, Math.min(H - 14, Math.round(16 * (1 - blend) + h * blend)));
+  }
+  for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+    const h = heights[z * W + x];
+    for (let y = 0; y < h; y++) w.data[w.idx(x, y, z)] = y >= h - 1 ? B.grass : y >= h - 6 ? B.hillsoil : B.stone;
+  }
+  // palms and sunny flowers
+  for (let z = 4; z < D - 4; z++) for (let x = 4; x < W - 4; x++) {
+    if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 10) continue;
+    const r = hash2(x, z, s + 3), h = heights[z * W + x];
+    if (r < 0.006) palm(w, x, h, z);
+    else if (r < 0.012) w.set(x, h, z, B.butter);
+  }
+  // giant loops on flat ground
+  const loops = [];
+  for (let i = 0; i < 300 && loops.length < 4; i++) {
+    const x = 20 + Math.floor(hash2(i, 31, s) * (W - 40)), z = 20 + Math.floor(hash2(i, 32, s) * (D - 40));
+    if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 24 || loops.some(([a, b]) => Math.hypot(a - x, b - z) < 30)) continue;
+    const h = heights[z * W + x];
+    let flat = true;
+    for (let k = -8; k <= 8 && flat; k++) if (Math.abs(heights[z * W + x + k] - h) > 1) flat = false;
+    if (!flat) continue;
+    for (let k = -9; k <= 9; k++) for (let y = h; y < h + 16; y++) for (let dz = -2; dz <= 2; dz++) w.set(x + k, y, z + dz, AIR);
+    bigLoop(w, x, h, z, 0);
+    loops.push([x, z, h]);
+  }
+  w.loops = loops;
+  // Seven Star Gems: inside loops, on hilltops and far corners
+  const gems = [];
+  for (const [x, z, h] of loops) if (gems.length < 7) gems.push([x, h + 13, z]);
+  for (let i = 0; i < 600 && gems.length < 7; i++) {
+    const x = 10 + Math.floor(hash2(i, 41, s) * (W - 20)), z = 10 + Math.floor(hash2(i, 42, s) * (D - 20));
+    const h = heights[z * W + x];
+    if (Math.hypot(x - SPAWN.x, z - SPAWN.z) < 30 || gems.some(([a, , b]) => Math.hypot(a - x, b - z) < 22)) continue;
+    if (w.get(x, h, z) !== AIR) continue;
+    gems.push([x, h + (h > 22 ? 0 : 2), z]);
+  }
+  gems.forEach(([x, y, z], k) => {
+    if (y > h0(heights, x, z)) w.set(x, y - 1, z, B.butter);
+    w.set(x, y, z, B.gem, k);
+  });
+  // rings: lines and arcs floating over the ground
+  const rings = [];
+  for (let i = 0; i < 26; i++) {
+    const x = 12 + Math.floor(hash2(i, 51, s) * (W - 24)), z = 12 + Math.floor(hash2(i, 52, s) * (D - 24));
+    const dir = hash2(i, 53, s) < 0.5 ? [1, 0] : [0, 1];
+    const arc = hash2(i, 54, s) < 0.4;
+    for (let k = 0; k < 6; k++) {
+      const rx = x + dir[0] * k * 2, rz = z + dir[1] * k * 2;
+      if (rx < 2 || rz < 2 || rx > W - 3 || rz > D - 3) continue;
+      const g = w.surface(rx, rz);
+      rings.push([rx + 0.5, g + 1.3 + (arc ? Math.sin((k / 5) * Math.PI) * 3 : 0), rz + 0.5]);
+    }
+  }
+  for (const [x, z, h] of loops) for (let a = 0; a < 360; a += 30) {
+    const t = (a * Math.PI) / 180;
+    rings.push([x + Math.sin(t) * 5 + 0.5, h + 7 - Math.cos(t) * 5, z + 0.5]);
+  }
+  w.rings = rings;
+  // Return portal near spawn (a lit Grass frame)
+  buildFrame(w, SPAWN.x - 1, 16, SPAWN.z - 6, 0, true, B.grass);
+}
+const h0 = (heights, x, z) => heights[z * W + x];
+
 /** Puts the golden carrot on a 2-block plinth somewhere between `minD` and `maxD` blocks from spawn. */
 function placeGolden(w, heights, minD, maxD) {
   for (let i = 0; i < 400; i++) {
@@ -351,17 +455,19 @@ function placeGolden(w, heights, minD, maxD) {
 }
 
 /** Carrot frame, 4 wide by 5 tall, interior 2x3. axis 0 = frame spans x. */
-export function buildFrame(w, x, y, z, axis, lit) {
+/** Portal frame, 4 wide by 5 tall. Carrot frames lead to Bunny Meadow, Grass frames to Zoom Hills. */
+export function buildFrame(w, x, y, z, axis, lit, frame = B.carrot) {
+  const dest = frame === B.grass ? 1 : 0;
   for (let a = 0; a < 4; a++) for (let b = 0; b < 5; b++) {
     const px = axis === 0 ? x + a : x, pz = axis === 0 ? z : z + a;
     const edge = a === 0 || a === 3 || b === 0 || b === 4;
-    if (edge) w.set(px, y + b, pz, B.carrot);
-    else w.set(px, y + b, pz, lit ? B.portal : AIR, lit ? axis : undefined);
+    if (edge) w.set(px, y + b, pz, frame);
+    else w.set(px, y + b, pz, lit ? B.portal : AIR, lit ? axis | (dest << 1) : undefined);
   }
   // clear a little space in front and behind
   for (let a = -1; a < 5; a++) for (let b = 1; b < 6; b++) for (const off of [-1, 1, -2, 2]) {
     const px = axis === 0 ? x + a : x + off, pz = axis === 0 ? z + off : z + a;
-    if (w.get(px, y + b, pz) !== B.carrot && w.get(px, y + b, pz) !== B.portal) w.set(px, y + b, pz, AIR);
+    if (w.get(px, y + b, pz) !== frame && w.get(px, y + b, pz) !== B.portal) w.set(px, y + b, pz, AIR);
   }
 }
 
@@ -401,6 +507,7 @@ export function findPortalInterior(w, x, y, z) {
     const stack = [[x, y, z]];
     const cells = [];
     let ok = true;
+    let frame = 0;
     while (stack.length && ok) {
       const [cx, cy, cz] = stack.pop();
       const k = w.idx(cx, cy, cz);
@@ -414,10 +521,12 @@ export function findPortalInterior(w, x, y, z) {
         if (!w.inBounds(nx, ny, nz)) { ok = false; break; }
         const t = w.get(nx, ny, nz);
         if (t === AIR) stack.push([nx, ny, nz]);
-        else if (t !== B.carrot) { ok = false; break; }
+        else if (t !== B.carrot && t !== B.grass) { ok = false; break; }
+        else if (frame && t !== frame) { ok = false; break; } // all one material
+        else frame = t;
       }
     }
-    if (ok && cells.length >= 2) return { cells, axis };
+    if (ok && cells.length >= 2) return { cells, axis, frame, dest: frame === B.grass ? 1 : 0 };
   }
   return null;
 }

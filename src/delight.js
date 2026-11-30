@@ -391,6 +391,11 @@ const SKY = {
     dusk: { top: 0xb58bd0, hor: 0xffc9b8, fog: 0xf4bfc2 },
     night: { top: 0x3b2552, hor: 0x7a4f86, fog: 0x6b4579 },
   },
+  hills: {
+    day: { top: 0x3f97e0, hor: 0xd6efff, fog: 0xcfe9ff },
+    dusk: { top: 0x6a7fc8, hor: 0xffc49a, fog: 0xf0c4a8 },
+    night: { top: 0x15244a, hor: 0x3a5a8a, fog: 0x30507c },
+  },
 };
 
 export class DayNight {
@@ -558,6 +563,9 @@ export const STICKERS = [
   { id: 'gardener', title: 'Green thumb', hint: 'Grow a tree from a seed', icon: 'tree', colour: '#5f9e4d' },
   { id: 'warp', title: 'Zap!', hint: 'Travel by Warp Pad', icon: 'warp', colour: '#8f6ad8' },
   { id: 'dj', title: 'DJ', hint: 'Change the song on a Jukebox', icon: 'disc', colour: '#6c4a32' },
+  { id: 'hills', title: 'Speed explorer', hint: 'Visit Zoom Hills', icon: 'bolt', colour: '#3f97e0' },
+  { id: 'rings', title: 'Ring master', hint: 'Collect 100 rings', icon: 'loop', colour: '#ffc93c' },
+  { id: 'allgems', title: 'Gem hunter', hint: 'Find all 7 Star Gems', icon: 'star', colour: '#3fd07a' },
   { id: 'boost', title: 'Turbo', hint: 'Hit a Booster on the coaster', icon: 'bolt', colour: '#e2553f' },
 ];
 

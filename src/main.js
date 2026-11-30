@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import './style.css';
-import { AIR, BLOCKS, BY_KEY, DEFAULT_HOTBAR, ITEMS, ITEM_BY_KEY, SOLID, isRail, itemName, POWERS } from './blocks.js';
+import { AIR, BLOCKS, BY_KEY, DEFAULT_HOTBAR, ITEMS, ITEM_BY_KEY, SOLID, isRail, itemName, POWERS, WARP_COLOURS, WARP_NAMES, GEM_COLOURS, isPiston } from './blocks.js';
 import { createAtlas, itemIcon, tileTexture } from './textures.js';
-import { World, W, D, H, CHUNK, CX, CZ, SPAWN, DIRS, findPortalInterior, plantTree, hash3 } from './world.js';
+import { World, W, D, H, CHUNK, CX, CZ, SPAWN, OFF, DIRS, findPortalInterior, plantTree, hash3 } from './world.js';
 import { meshChunk } from './mesher.js';
 import { Coaster } from './coaster.js';
 import { Audio } from './audio.js';
@@ -33,7 +33,7 @@ camera.rotation.order = 'YXZ';
 
 const atlas = createAtlas();
 const chunkMat = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true });
-const portalMat = new THREE.MeshBasicMaterial({ color: 0xff8fd0, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide });
+const portalMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide });
 
 const sky = new Sky(scene);
 const audio = new Audio();
@@ -149,7 +149,7 @@ const state = {
 /** Play stats, stickers, the pet and time of day. Stickers and stats carry over to new worlds. */
 function freshFun() {
   return {
-    stats: { placed: 0, broken: 0, leaves: 0, bounces: 0, rides: 0, loops: 0, laps: 0, fed: 0, notes: 0, fireworks: 0, butterflies: 0, golden: [] },
+    stats: { placed: 0, broken: 0, leaves: 0, bounces: 0, rides: 0, loops: 0, laps: 0, fed: 0, notes: 0, fireworks: 0, butterflies: 0, golden: [], gems: [], rings: 0 },
     stickers: [],
     pet: null,
     time: 0.12,
@@ -229,6 +229,7 @@ function enterDimension(dim, spawnAt) {
   coaster.rebuildRings(world);
   sky.setPalette(PALETTES[dim], scene);
   if (dim === 'bunny') bunnies.spawn(world, 16, SPAWN.x, SPAWN.z, 22);
+  else if (dim === 'hills') bunnies.spawn(world, 4, SPAWN.x + 6, SPAWN.z + 6, 12);
   else bunnies.spawn(world, 5, SPAWN.x - 10, SPAWN.z + 8, 10);
   audio.setMood(dim);
   if (spawnAt) {
@@ -239,6 +240,7 @@ function enterDimension(dim, spawnAt) {
   if (state.fun.pet) bunnies.addPet(state.fun.pet.tint, player.pos.x + 1.2, player.pos.z + 1.2);
   fx.clear();
   fx.setBeacon(world.findGolden());
+  setupHills();
   for (const p of primed) scene.remove(p.mesh);
   primed.length = 0;
   growing.length = 0;
@@ -254,12 +256,28 @@ function safeSpawn(x, z) {
 // ---------------------------------------------------------------------------------------------------------
 // Physics
 
+// Stairs: bottom half slab plus the raised back half (in the direction the stairs face)
+const STAIR_UP = { 0: [0.5, 0, 1, 1], 1: [0, 0, 0.5, 1], 4: [0, 0.5, 1, 1], 5: [0, 0, 1, 0.5] };
+function boxHit(px, py, pz, x0, y0, z0, x1, y1, z1) {
+  const hw = player.hw;
+  return px + hw > x0 && px - hw < x1 && pz + hw > z0 && pz - hw < z1 && py + player.height > y0 && py < y1;
+}
 function collides(px, py, pz) {
   const hw = player.hw;
   const x0 = Math.floor(px - hw), x1 = Math.floor(px + hw);
   const y0 = Math.floor(py), y1 = Math.floor(py + player.height - 0.001);
   const z0 = Math.floor(pz - hw), z1 = Math.floor(pz + hw);
-  for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (world.solid(x, y, z)) return true;
+  for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+    if (!world.solid(x, y, z)) continue;
+    const id = world.get(x, y, z);
+    if (id === B.stairs || id === B.stonestairs) {
+      if (boxHit(px, py, pz, x, y, z, x + 1, y + 0.5, z + 1)) return true;
+      const [a0, b0, a1, b1] = STAIR_UP[world.getMeta(x, y, z)] || STAIR_UP[0];
+      if (boxHit(px, py, pz, x + a0, y + 0.5, z + b0, x + a1, y + 1, z + b1)) return true;
+      continue;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -270,12 +288,14 @@ function moveAxis(axis, delta) {
   for (let i = 0; i < steps; i++) {
     p[axis] += d;
     if (collides(p.x, p.y, p.z)) {
-      const hw = player.hw;
-      if (axis === 'y') {
-        if (d < 0) p.y = Math.floor(p.y) + 1;
-        else p.y = Math.floor(p.y + player.height) - player.height - 0.001;
-      } else if (d > 0) p[axis] = Math.floor(p[axis] + hw) - hw - 0.001;
-      else p[axis] = Math.floor(p[axis] - hw) + 1 + hw + 0.001;
+      // back off, then close the gap in small halving steps (works for half-height stairs too)
+      p[axis] -= d;
+      let step = d / 2;
+      for (let k = 0; k < 6; k++) {
+        p[axis] += step;
+        if (collides(p.x, p.y, p.z)) p[axis] -= step;
+        step /= 2;
+      }
       return true;
     }
   }
@@ -302,7 +322,7 @@ function updatePlayer(dt) {
   const onMint = under === B.mint, onIce = under === B.glassy;
   const onHoney = under === B.honey;
   player.onHoney = onHoney;
-  const speed = player.flying ? 9 : onMint ? 8.6 : onHoney ? 2 : 4.6;
+  const speed = (player.flying ? 9 : onMint ? 8.6 : onHoney ? 2 : 4.6) * (superUntil > performance.now() ? 1.8 : 1);
   const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
   const tx = (mi.x * cy + mi.z * sy) * speed;
   const tz = (mi.z * cy - mi.x * sy) * speed;
@@ -325,8 +345,19 @@ function updatePlayer(dt) {
     if (up && player.onGround) jump();
   }
 
-  const hitX = moveAxis('x', vx * dt);
-  const hitZ = moveAxis('z', vz * dt);
+  let hitX = moveAxis('x', vx * dt);
+  let hitZ = moveAxis('z', vz * dt);
+  if ((hitX || hitZ) && player.onGround && !player.flying) {
+    // walk up stairs: lift half a block if that clears the way
+    const sx = player.pos.x, sy = player.pos.y, sz = player.pos.z;
+    player.pos.y += 0.52;
+    if (!collides(player.pos.x, player.pos.y, player.pos.z)) {
+      const ax = hitX ? moveAxis('x', vx * dt) : false;
+      const az = hitZ ? moveAxis('z', vz * dt) : false;
+      if ((hitX && ax) || (hitZ && az) || (Math.abs(player.pos.x - sx) < 0.01 && Math.abs(player.pos.z - sz) < 0.01)) player.pos.set(sx, sy, sz);
+      else { hitX = ax; hitZ = az; player.eyeLift = 0.52; }
+    } else player.pos.y = sy;
+  }
   // Auto-jump onto single-block steps while walking
   if ((hitX || hitZ) && player.onGround && !player.flying && Math.hypot(vx, vz) > 1) {
     const ahead = 0.45;
@@ -360,7 +391,6 @@ function updatePlayer(dt) {
       const t = idx >= 0 ? world.data[idx] : 0;
       if (t === B.note) playNote(fx0, fy0, fz0);
       if (t === B.firework) launchFirework(fx0, fy0, fz0);
-      if (t === B.warp) warpFrom(fx0, fy0, fz0);
     }
   } else lastFloor = -1;
 
@@ -387,26 +417,29 @@ function checkPortal(dt) {
   }
 }
 
+const DIM_NAMES = { overworld: 'the Overworld', bunny: 'Bunny Meadow', hills: 'Zoom Hills' };
 function travel(px, py, pz) {
   const from = state.dim;
-  state.lastPortal[from] = { x: px, y: py, z: pz, axis: world.getMeta(px, py, pz) };
+  const meta = world.getMeta(px, py, pz);
+  state.lastPortal[from] = { x: px, y: py, z: pz, axis: meta & 1 };
   audio.portal();
   const fade = $('fade');
   fade.classList.add('on');
   setTimeout(() => {
     if (coaster.riding) stopRide();
-    const to = from === 'overworld' ? 'bunny' : 'overworld';
+    const to = from !== 'overworld' ? 'overworld' : (meta >> 1) & 1 ? 'hills' : 'bunny';
     world = getWorld(to);
     let at;
     const lp = state.lastPortal[to];
-    if (to === 'bunny') at = { x: SPAWN.x + 1, y: 17.01, z: SPAWN.z - 2.5 };
+    if (to !== 'overworld') at = { x: SPAWN.x + 1, y: 17.01, z: SPAWN.z - 2.5 };
     else if (lp) at = { x: lp.axis === 0 ? lp.x + 0.5 : lp.x + 2.5, y: lp.y + 0.01, z: lp.axis === 0 ? lp.z + 2.5 : lp.z + 0.5 };
     else at = safeSpawn(SPAWN.x, SPAWN.z + 3);
     enterDimension(to, at);
     player.yaw = Math.PI; // face away from the portal, into the new world
     player.pitch = -0.1;
-    toast(to === 'bunny' ? 'Welcome to Bunny Meadow!' : 'Back in the Overworld');
+    toast(to === 'overworld' ? 'Back in the Overworld' : `Welcome to ${DIM_NAMES[to]}!`);
     if (to === 'bunny') { audio.chime(); award('portal'); }
+    if (to === 'hills') { audio.chime(); award('hills'); setTimeout(() => toast('Collect the rings and find all 7 Star Gems!'), 2600); }
     setTimeout(() => fade.classList.remove('on'), 120);
     state.needsSave = true;
   }, 420);
@@ -465,7 +498,7 @@ function soundKind(id) {
   return 'solid';
 }
 
-const CIRCUIT = new Set([B.generator, B.wire, B.piston, B.lamp, B.head, B.note, B.firework]);
+const CIRCUIT = new Set([B.generator, B.wire, B.piston, B.sticky, B.lamp, B.head, B.note, B.firework, B.tnt]);
 
 function afterEdit(id) {
   if (CIRCUIT.has(id)) runCircuits();
@@ -479,37 +512,102 @@ function runCircuits() {
     handleSignals();
     if (!changed.length) break;
     let moved = false;
+    const now = performance.now();
     for (const i of changed) {
-      const x = i % W, z = Math.floor(i / W) % D, y = Math.floor(i / (W * D));
-      const f = world.getMeta(x, y, z);
-      const [dx, dy, dz] = DIRS[f] || DIRS[2];
-      const hx = x + dx, hy = y + dy, hz = z + dz;
-      if (world.powered[i]) {
-        // Extend: push up to 12 blocks in front
-        const chain = [];
-        let cx = hx, cy = hy, cz = hz;
-        while (world.inBounds(cx, cy, cz) && world.get(cx, cy, cz) !== AIR && chain.length <= 12) {
-          const t = world.get(cx, cy, cz);
-          if (t === B.head || t === B.portal) { chain.length = 99; break; }
-          chain.push([cx, cy, cz, t, world.meta.get(world.idx(cx, cy, cz))]);
-          cx += dx; cy += dy; cz += dz;
-        }
-        if (chain.length > 12 || !world.inBounds(cx, cy, cz)) continue;
-        for (let k = chain.length - 1; k >= 0; k--) {
-          const [bx, by, bz, t, m] = chain[k];
-          world.set(bx + dx, by + dy, bz + dz, t, m);
-        }
-        world.set(hx, hy, hz, B.head, f);
-        moved = true;
-        audio.place('stone');
-      } else if (world.get(hx, hy, hz) === B.head) {
-        world.set(hx, hy, hz, AIR);
-        moved = true;
-      }
+      const num = world.data[i] === B.sticky ? (world.meta.get(i) >> 3) & 7 : 0;
+      // numbered sticky pistons fire in order, 0.4 s apart; the rest act straight away
+      if (num > 0) pistonQueue.push({ i, at: now + (num - 1) * 400 });
+      else if (pistonAct(i)) moved = true;
     }
     if (!moved) break;
   }
 }
+
+const pistonQueue = [];
+function updatePistons(now) {
+  if (!pistonQueue.length) return;
+  let acted = false;
+  for (let k = pistonQueue.length - 1; k >= 0; k--) {
+    if (pistonQueue[k].at > now) continue;
+    const { i } = pistonQueue.splice(k, 1)[0];
+    if (pistonAct(i)) acted = true;
+  }
+  if (acted) runCircuits();
+}
+
+/** Extends or retracts the piston at index i to match its power. Sticky pistons pull a block back. */
+function pistonAct(i) {
+  const id = world.data[i];
+  if (!isPiston(id)) return false;
+  const x = i % W, z = Math.floor(i / W) % D, y = Math.floor(i / (W * D));
+  const f = (world.meta.get(i) ?? 2) & 7;
+  const [dx, dy, dz] = DIRS[f] || DIRS[2];
+  const hx = x + dx, hy = y + dy, hz = z + dz;
+  const extended = world.get(hx, hy, hz) === B.head;
+  if (world.powered[i] && !extended) {
+    // Extend: push up to 12 blocks in front
+    const chain = [];
+    let cx = hx, cy = hy, cz = hz;
+    while (world.inBounds(cx, cy, cz) && world.get(cx, cy, cz) !== AIR && chain.length <= 12) {
+      const t = world.get(cx, cy, cz);
+      if (t === B.head || t === B.portal) return false;
+      chain.push([cx, cy, cz, t, world.meta.get(world.idx(cx, cy, cz))]);
+      cx += dx; cy += dy; cz += dz;
+    }
+    if (chain.length > 12 || !world.inBounds(cx, cy, cz)) return false;
+    for (let k = chain.length - 1; k >= 0; k--) {
+      const [bx, by, bz, t, m] = chain[k];
+      world.set(bx + dx, by + dy, bz + dz, t, m);
+    }
+    world.set(hx, hy, hz, B.head, f);
+    audio.place('stone');
+    if (id === B.sticky) fx.pop('sparkle', x + 0.5 + dx * 0.6, y + 0.5 + dy * 0.6, z + 0.5 + dz * 0.6, { size: 0.3, life: 0.4, vy: 0.2, tint: 0x9fe07a });
+    return true;
+  }
+  if (!world.powered[i] && extended) {
+    world.set(hx, hy, hz, AIR);
+    if (id === B.sticky) {
+      // pull the block in front of the head back into the gap
+      const px = hx + dx, py = hy + dy, pz = hz + dz;
+      const t = world.get(px, py, pz);
+      if (t && t !== B.portal && t !== B.head && !isPiston(t) && SOLID[t]) {
+        const m = world.meta.get(world.idx(px, py, pz));
+        world.set(px, py, pz, AIR);
+        world.set(hx, hy, hz, t, m);
+      }
+    }
+    audio.place('stone');
+    return true;
+  }
+  return false;
+}
+
+/** Tapping a sticky piston numbers it 1-4. Numbers 2-4 only within 2 blocks of a #1. */
+function numberPiston(x, y, z) {
+  const i = world.idx(x, y, z);
+  const m = world.meta.get(i) ?? 2;
+  const facing = m & 7, cur = (m >> 3) & 7;
+  const setNum = (n) => { world.set(x, y, z, B.sticky, facing | (n << 3)); state.needsSave = true; };
+  if (cur) { setNum(0); toast('Number cleared'); audio.tap(); return; }
+  // find a #1 within 2 blocks, and which numbers its group already uses
+  let first = null;
+  const used = new Set();
+  for (let ddy = -2; ddy <= 2; ddy++) for (let ddz = -2; ddz <= 2; ddz++) for (let ddx = -2; ddx <= 2; ddx++) {
+    const ax = x + ddx, ay = y + ddy, az = z + ddz;
+    if ((ddx || ddy || ddz) && world.get(ax, ay, az) === B.sticky && ((world.getMeta(ax, ay, az) >> 3) & 7) === 1) first = [ax, ay, az];
+  }
+  if (!first) { setNum(1); toast('Sticky piston #1: number its neighbours 2, 3, 4'); audio.note(0); return; }
+  for (let ddy = -2; ddy <= 2; ddy++) for (let ddz = -2; ddz <= 2; ddz++) for (let ddx = -2; ddx <= 2; ddx++) {
+    const ax = first[0] + ddx, ay = first[1] + ddy, az = first[2] + ddz;
+    if (world.get(ax, ay, az) === B.sticky) used.add((world.getMeta(ax, ay, az) >> 3) & 7);
+  }
+  const next = [2, 3, 4].find((n) => !used.has(n));
+  if (!next) { toast('A group can have up to 4 pistons'); return; }
+  setNum(next);
+  audio.note(next - 1);
+  toast(`Sticky piston #${next}: fires ${(next - 1) * 0.4}s after #1`);
+}
+
 
 /** Note blocks, fireworks and lamps react when power reaches them. */
 function handleSignals() {
@@ -652,6 +750,86 @@ function petBunny(b) {
   } else if (!b.pet) toast('Yum! Crunch crunch.');
 }
 
+// ---- Zoom Hills: gold rings and Star Gems ----
+const RING_MAX = 260;
+const ringMesh = new THREE.InstancedMesh(
+  new THREE.TorusGeometry(0.42, 0.09, 8, 20),
+  new THREE.MeshBasicMaterial({ color: 0xffc93c }),
+  RING_MAX,
+);
+ringMesh.count = 0;
+ringMesh.frustumCulled = false;
+scene.add(ringMesh);
+const ringEdge = new THREE.InstancedMesh(new THREE.TorusGeometry(0.42, 0.045, 6, 20), new THREE.MeshBasicMaterial({ color: 0xfff3b0 }), RING_MAX);
+ringEdge.count = 0;
+ringEdge.frustumCulled = false;
+scene.add(ringEdge);
+let rings = []; // [x, y, z, taken]
+let sessionRings = 0;
+const _rm = new THREE.Matrix4(), _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _rs = new THREE.Vector3(1, 1, 1), _ry = new THREE.Vector3(0, 1, 0);
+
+function setupHills() {
+  rings = state.dim === 'hills' && world.rings ? world.rings.slice(0, RING_MAX).map(([x, y, z]) => [x, y, z, false]) : [];
+  ringMesh.count = ringEdge.count = rings.length;
+  sessionRings = 0;
+  document.body.classList.toggle('in-hills', state.dim === 'hills');
+  updateHillsHud();
+}
+function updateHillsHud() {
+  if (state.dim !== 'hills') return;
+  $('ring-count').textContent = String(sessionRings);
+  $('gem-count').textContent = `${state.fun.stats.gems.length}/7`;
+  $('gem-dots').innerHTML = GEM_COLOURS.map((c, k) => `<i style="background:${state.fun.stats.gems.includes(k) ? c : 'transparent'};border-color:${c}"></i>`).join('');
+}
+function updateHills(dt, now) {
+  if (!rings.length) return;
+  const spin = now * 0.003;
+  const px = player.pos.x, py = player.pos.y + 0.9, pz = player.pos.z;
+  let changed = false;
+  for (let k = 0; k < rings.length; k++) {
+    const r = rings[k];
+    if (!r[3] && Math.abs(r[0] - px) < 0.9 && Math.abs(r[2] - pz) < 0.9 && Math.abs(r[1] - py) < 1.2) {
+      r[3] = true;
+      changed = true;
+      sessionRings++;
+      state.fun.stats.rings = (state.fun.stats.rings || 0) + 1;
+      audio.ring();
+      fx.pop('sparkle', r[0], r[1], r[2], { size: 0.6, life: 0.4, vy: 0.6, tint: 0xffe27a });
+      if (state.fun.stats.rings >= 100) award('rings');
+    }
+    _rp.set(r[0], r[3] ? -999 : r[1] + Math.sin(now * 0.002 + k) * 0.08, r[2]);
+    _rq.setFromAxisAngle(_ry, spin + k * 0.3);
+    _rm.compose(_rp, _rq, _rs);
+    ringMesh.setMatrixAt(k, _rm);
+    ringEdge.setMatrixAt(k, _rm);
+  }
+  ringMesh.instanceMatrix.needsUpdate = ringEdge.instanceMatrix.needsUpdate = true;
+  if (changed) { updateHillsHud(); state.needsSave = true; }
+  // super-speed after collecting all seven gems
+  if (superUntil > now && Math.random() < dt * 25) fx.pop('sparkle', px + (Math.random() - 0.5), player.pos.y + Math.random() * 1.6, pz + (Math.random() - 0.5), { size: 0.3, life: 0.5, vy: 0.3, tint: 0xffe27a });
+}
+let superUntil = 0;
+
+function collectGem(x, y, z) {
+  const colour = world.getMeta(x, y, z);
+  remember(x, y, z);
+  world.set(x, y, z, AIR);
+  const g = state.fun.stats.gems;
+  if (!g.includes(colour)) g.push(colour);
+  const col = new THREE.Color(GEM_COLOURS[colour] || '#ffffff');
+  for (let i = 0; i < 14; i++) fx.pop('sparkle', x + Math.random(), y + Math.random(), z + Math.random(), { size: 0.4, life: 1, vy: 1.4, tint: col.getHex() });
+  audio.fanfare();
+  confetti(50);
+  if (g.length >= 7) {
+    celebrate({ kicker: 'All seven!', title: 'You found every Star Gem!', line: 'Super speed for 30 seconds. Go go go!', ms: 4500 });
+    award('allgems');
+    superUntil = performance.now() + 30000;
+    confetti(140);
+  } else celebrate({ kicker: 'Star Gem!', title: `${g.length} of 7 found`, line: g.length < 7 ? 'Look on hilltops and inside the big loops' : '', ms: 3200 });
+  updateHillsHud();
+  state.needsSave = true;
+}
+
 // ---- TNT ----
 let shake = 0;
 const primed = []; // lit TNT entities: { mesh, flash, x, y, z, t, fuse }
@@ -776,28 +954,66 @@ function updateGrowth(now) {
   }
 }
 
-// ---- Warp Pads ----
-let warpCooldown = 0;
-function warpFrom(x, y, z) {
-  const now = performance.now();
-  if (now < warpCooldown) return;
+// ---- Warp Pads: colour-coded pairs. Stand on one for a second to warp to its partner ----
+function warpPads(colour) {
+  const out = [];
+  for (let i = world.data.indexOf(B.warp); i >= 0; i = world.data.indexOf(B.warp, i + 1)) if ((world.meta.get(i) ?? 0) === colour) out.push(i);
+  return out;
+}
+/** A new pad joins a colour that has exactly one pad waiting for a partner, otherwise starts a new colour. */
+function newWarpColour() {
+  for (let c = 0; c < WARP_COLOURS.length; c++) if (warpPads(c).length === 1) return c;
+  for (let c = 0; c < WARP_COLOURS.length; c++) if (warpPads(c).length === 0) return c;
+  return 0;
+}
+function cycleWarpColour(x, y, z) {
+  const i = world.idx(x, y, z), cur = world.meta.get(i) ?? 0;
+  for (let k = 1; k <= WARP_COLOURS.length; k++) {
+    const c = (cur + k) % WARP_COLOURS.length;
+    if (warpPads(c).length < 2) {
+      world.set(x, y, z, B.warp, c);
+      audio.tap();
+      toast(warpPads(c).length === 2 ? `${WARP_NAMES[c]} pair linked!` : `${WARP_NAMES[c]} pad: build its ${WARP_NAMES[c].toLowerCase()} partner`);
+      state.needsSave = true;
+      return;
+    }
+  }
+}
+const warpState = { charge: 0, armed: true, at: -1 };
+const _warpCol = new THREE.Color();
+/** Called every frame: charge up while standing on a pad, then warp. Step off before it works again. */
+function updateWarp(dt) {
+  const x = Math.floor(player.pos.x), y = Math.floor(player.pos.y - 0.05), z = Math.floor(player.pos.z);
+  const on = player.onGround && world.get(x, y, z) === B.warp;
+  if (!on) { warpState.charge = 0; warpState.armed = true; warpState.at = -1; return; }
   const here = world.idx(x, y, z);
-  let target = world.data.indexOf(B.warp, here + 1);
-  if (target < 0) target = world.data.indexOf(B.warp);
-  if (target < 0 || target === here) { toast('Build a second Warp Pad to warp between them'); warpCooldown = now + 3000; return; }
-  const tx = target % W, tz = Math.floor(target / W) % D, ty = Math.floor(target / (W * D));
-  for (let i = 0; i < 8; i++) fx.pop('sparkle', x + Math.random(), y + 1 + Math.random() * 1.5, z + Math.random(), { size: 0.35, life: 0.6, vy: 1.2, tint: 0xc9b3ff });
+  if (!warpState.armed) return;
+  if (warpState.at !== here) { warpState.at = here; warpState.charge = 0; }
+  const colour = world.meta.get(here) ?? 0;
+  const partner = warpPads(colour).find((i) => i !== here);
+  if (partner === undefined) {
+    if (warpState.charge === 0) toast(`${WARP_NAMES[colour]} pad: build a ${WARP_NAMES[colour].toLowerCase()} partner to warp`);
+    warpState.charge = 0.001;
+    return;
+  }
+  if (warpState.charge === 0) audio.warp();
+  warpState.charge += dt;
+  _warpCol.set(WARP_COLOURS[colour]);
+  if (Math.random() < dt * 20) fx.pop('sparkle', x + Math.random(), y + 1 + Math.random() * 0.4, z + Math.random(), { size: 0.3, life: 0.6, vy: 1.6, tint: _warpCol.getHex() });
+  if (warpState.charge < 1) return;
+  const tx = partner % W, tz = Math.floor(partner / W) % D, ty = Math.floor(partner / (W * D));
   player.pos.set(tx + 0.5, ty + 1.01, tz + 0.5);
   player.vel.set(0, 0, 0);
   player.hvx = player.hvz = 0;
-  lastFloor = target;
-  warpCooldown = now + 900;
-  for (let i = 0; i < 10; i++) fx.pop('sparkle', tx + Math.random(), ty + 1 + Math.random() * 1.5, tz + Math.random(), { size: 0.35, life: 0.7, vy: -0.6, tint: 0xc9b3ff });
+  warpState.armed = false; // arriving doesn't send you straight back
+  warpState.charge = 0;
+  for (let i = 0; i < 12; i++) fx.pop('sparkle', tx + Math.random(), ty + 1 + Math.random() * 1.5, tz + Math.random(), { size: 0.35, life: 0.7, vy: -0.6, tint: _warpCol.getHex() });
   audio.warp();
   const pet = bunnies.pet();
   if (pet) { pet.x = pet.fromX = pet.toX = tx + 1.5; pet.z = pet.fromZ = pet.toZ = tz + 0.5; pet.y = pet.fromY = pet.toY = bunnies.ground(pet.x, pet.z, ty + 2); }
   award('warp');
 }
+function warpFrom() { /* replaced by updateWarp's charge-up */ }
 
 // Undo: the last 60 builds and breaks by the player
 const undoStack = [];
@@ -856,19 +1072,20 @@ function breakAt(h) {
   if (!h.ok) return;
   const { x, y, z, id } = h;
   if (y === 0) { toast('That is the bottom of the world'); return; }
-  if (id === B.piston) {
-    const [dx, dy, dz] = DIRS[world.getMeta(x, y, z)] || DIRS[2];
+  if (isPiston(id)) {
+    const [dx, dy, dz] = DIRS[world.getMeta(x, y, z) & 7] || DIRS[2];
     if (world.get(x + dx, y + dy, z + dz) === B.head) world.set(x + dx, y + dy, z + dz, AIR);
   }
   if (id === B.head) {
-    const [dx, dy, dz] = DIRS[world.getMeta(x, y, z)] || DIRS[2];
-    if (world.get(x - dx, y - dy, z - dz) === B.piston) world.set(x - dx, y - dy, z - dz, AIR);
+    const [dx, dy, dz] = DIRS[world.getMeta(x, y, z) & 7] || DIRS[2];
+    if (isPiston(world.get(x - dx, y - dy, z - dz))) world.set(x - dx, y - dy, z - dz, AIR);
   }
   if (id === B.goldcarrot) { collectGolden(x, y, z); return; }
+  if (id === B.gem) { collectGem(x, y, z); return; }
   remember(x, y, z);
   world.set(x, y, z, AIR);
   flashAt(x, y, z);
-  if (id === B.carrot) collapsePortals(x, y, z);
+  if (id === B.carrot || id === B.grass) collapsePortals(x, y, z);
   const st = state.fun.stats;
   st.broken++;
   if (id === B.pinkleaf) fx.petals(x, y, z);
@@ -886,7 +1103,7 @@ function breakAt(h) {
   audio.breakBlock(soundKind(id));
   burst(x, y, z, id);
   afterEdit(id);
-  if (id === B.head || id === B.piston) runCircuits();
+  if (id === B.head || isPiston(id)) runCircuits();
 }
 
 function collapsePortals(x, y, z) {
@@ -905,6 +1122,8 @@ function collapsePortals(x, y, z) {
 function useBlock(h) {
   if (h.id === B.note) { playNote(h.x, h.y, h.z); return true; }
   if (h.id === B.tnt) { lightTNT(h.x, h.y, h.z, 2.5); return true; }
+  if (h.id === B.sticky) { numberPiston(h.x, h.y, h.z); return true; }
+  if (h.id === B.warp) { cycleWarpColour(h.x, h.y, h.z); return true; }
   if (h.id === B.jukebox) {
     if (!audio.musicOn) { toast('Turn Music on in the menu to hear it'); return true; }
     audio.newSong();
@@ -941,18 +1160,19 @@ function useAt(h) {
     for (const [cx, cy, cz] of cands) {
       const found = findPortalInterior(world, cx, cy, cz);
       if (found) {
-        for (const [px, py, pz] of found.cells) world.set(px, py, pz, B.portal, found.axis);
+        for (const [px, py, pz] of found.cells) world.set(px, py, pz, B.portal, found.axis | (found.dest << 1));
         audio.portal();
-        toast('Portal open! Walk through it');
+        toast(found.dest ? 'Zoom Hills portal open! Walk through it' : 'Bunny Meadow portal open! Walk through it');
         state.needsSave = true;
         return;
       }
     }
-    toast('Build a frame of Carrot blocks, then use the key inside it');
+    toast('Build a frame of Carrot blocks (Bunny Meadow) or Grass blocks (Zoom Hills), then use the key inside it');
     return;
   }
   if (!h.ok) return;
   if (h.id === B.goldcarrot) { collectGolden(h.x, h.y, h.z); return; }
+  if (h.id === B.gem) { collectGem(h.x, h.y, h.z); return; }
   if (useBlock(h)) return;
   const id = B[item.block];
   const x = h.x + h.nx, y = h.y + h.ny, z = h.z + h.nz;
@@ -968,10 +1188,16 @@ function useAt(h) {
     camera.getWorldDirection(fwd);
     meta = Math.abs(fwd.x) > Math.abs(fwd.z) ? 0 : 1;
   }
-  if (id === B.piston) {
+  if (isPiston(id)) {
     meta = DIRS.findIndex(([dx, dy, dz]) => dx === h.nx && dy === h.ny && dz === h.nz);
     if (meta < 0) meta = 2;
   }
+  if (id === B.stairs || id === B.stonestairs) {
+    // stairs climb away from you, in the direction you're looking
+    camera.getWorldDirection(fwd);
+    meta = Math.abs(fwd.x) > Math.abs(fwd.z) ? (fwd.x > 0 ? 0 : 1) : fwd.z > 0 ? 4 : 5;
+  }
+  if (id === B.warp) meta = newWarpColour();
   let py = y;
   if (id === B.sand) {
     // Sand falls until it lands on something
@@ -1140,11 +1366,11 @@ function selectSlot(i) {
 
 const INVENTORY_GROUPS = [
   ['Nature', ['grass', 'dirt', 'sand', 'log', 'leaves', 'snow', 'glassy', 'seed']],
-  ['Building', ['stone', 'planks', 'brick', 'honey']],
+  ['Building', ['stone', 'planks', 'brick', 'stairs', 'stonestairs', 'honey', 'hillsoil']],
   ['Bunny Meadow', ['carrot', 'candy', 'pinkleaf', 'cloud', 'butter', 'mint', 'sky']],
   ['Coaster', ['rail', 'booster', 'loop', 'cart']],
   ['Magic', ['key', 'warp']],
-  ['Electrics', ['generator', 'wire', 'lamp', 'piston']],
+  ['Electrics', ['generator', 'wire', 'lamp', 'piston', 'sticky']],
   ['Fun', ['note', 'jukebox', 'firework', 'tnt']],
 ];
 let invTab = 'All';
@@ -1223,7 +1449,7 @@ function grabMouse() {
 }
 
 function updateDimChip() {
-  $('dim-chip').textContent = state.dim === 'bunny' ? 'Bunny Meadow' : 'Overworld';
+  $('dim-chip').textContent = { overworld: 'Overworld', bunny: 'Bunny Meadow', hills: 'Zoom Hills' }[state.dim] || 'Overworld';
   document.body.dataset.dim = state.dim;
 }
 
@@ -1446,6 +1672,7 @@ function newWorld() {
   state.lastPortal = {};
   // Stickers, stats and the pet carry over; each new world hides new golden carrots
   state.fun.stats.golden = [];
+  state.fun.stats.gems = [];
   state.hotbar = [...DEFAULT_HOTBAR];
   state.slot = 0;
   player.flying = false;
@@ -1462,6 +1689,16 @@ function boot() {
   if (saved) {
     hasSave = true;
     state.seed = saved.seed;
+    // Saves from the 128x128 map: move every edit (and the player) into the middle of the bigger map
+    if (saved.v === 1) {
+      for (const k of Object.keys(saved.edits)) {
+        saved.edits[k] = saved.edits[k].map(([i, v]) => {
+          const x = i % 128, z = Math.floor(i / 128) % 128, y = Math.floor(i / (128 * 128));
+          return [(y * D + z + OFF) * W + x + OFF, v];
+        });
+      }
+      if (saved.player) { saved.player.x += OFF; saved.player.z += OFF; }
+    }
     state.pendingEdits = saved.edits;
     state.hotbar = (saved.hotbar || DEFAULT_HOTBAR).map((k) => (ITEM_BY_KEY[k] ? k : 'grass'));
     if (saved.fun) {
@@ -1565,7 +1802,8 @@ function frame(now) {
       updatePlayer(dt);
       checkPortal(dt);
     }
-    camera.position.set(player.pos.x, player.pos.y + player.eye, player.pos.z);
+    player.eyeLift = Math.max(0, (player.eyeLift || 0) - dt * 3);
+    camera.position.set(player.pos.x, player.pos.y + player.eye - player.eyeLift, player.pos.z);
     camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
   }
   if (shake > 0.001 && state.started) {
@@ -1575,7 +1813,7 @@ function frame(now) {
     camera.position.z += (Math.random() - 0.5) * shake;
     shake *= Math.exp(-dt * 6);
   }
-  if (state.started && !state.paused) { updateTNT(dt, now); updateGrowth(now); }
+  if (state.started && !state.paused) { updateTNT(dt, now); updateGrowth(now); updatePistons(now); if (!coaster.riding) updateWarp(dt); updateHills(dt, now); }
 
   if (!state.paused || !state.started) {
     const lure = ITEM_BY_KEY[state.hotbar[state.slot]]?.key === 'carrot';
@@ -1653,7 +1891,7 @@ requestAnimationFrame(frame);
 
 // Debug hook for automated checks (no effect on play)
 window.__mycraftAudio = audio;
-window.__mycraft = { undoStack, lightTNT, undo, growing, warpFrom, input, state, player, coaster, fx, dayNight, bunnies, petBunny, collectGolden, launchFirework, playNote, get world() { return world; }, startRide, stopRide, useAt, breakAt, targetFromScreen, travel, toast };
+window.__mycraft = { numberPiston, collectGem, travel, get rings() { return rings; }, pistonQueue, undoStack, lightTNT, undo, growing, warpFrom, input, state, player, coaster, fx, dayNight, bunnies, petBunny, collectGolden, launchFirework, playNote, get world() { return world; }, startRide, stopRide, useAt, breakAt, targetFromScreen, travel, toast };
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
